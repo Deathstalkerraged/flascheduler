@@ -1,0 +1,7 @@
+[workspace]
+resolver = "3"
+name = "flascheduler"
+version = "0.1.0"
+edition = "2024"
+members = [ "common","scheduler", "worker"]
+

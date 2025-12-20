@@ -9,3 +9,6 @@ common = {path = "../common"}
 tokio = { version = "1.48.0", features = ["rt-multi-thread", "rt", "macros"] }
 anyhow = "1.0.100"
 dotenv = "0.15.0"
+uuid = { version = "1.19.0", features = ["v4"] }
+tracing = "0.1.43"
+tracing-subscriber = {version = "0.3.22", features = ["env-filter", "fmt"]}

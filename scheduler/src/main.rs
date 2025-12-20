@@ -18,7 +18,7 @@ pub struct AppState {
 async fn main() {
     dotenv::dotenv().ok();
 
-    let host = std::env::var("HOST").expect("HOST is not set");
+    let host = std::env::var("SCHEDULER_PORT").expect("HOST is not set");
     let db = psql::init_pg_pool().await;
 
 

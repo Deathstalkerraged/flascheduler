@@ -1,11 +1,11 @@
-use sqlx::PgPool;
+use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
-use crate::task::Task;
+use crate::task::{Task, COMPLETED_STATE};
 
 #[derive(Clone)]
 pub struct TaskRepository {
-    pool: PgPool,
+    pub pool: PgPool,
 }
 
 impl TaskRepository {
@@ -16,7 +16,8 @@ impl TaskRepository {
     pub async fn insert(&self, task: &Task) -> Result<(), sqlx::Error> {
         sqlx::query!(
             r#"
-            INSERT INTO tasks (event_id, payload, event_type, status, timestamp)
+            INSERT INTO events.tasks
+                (event_id, payload, event_type, status, timestamp)
             VALUES ($1, $2, $3, $4, $5)
             "#,
             task.event_id,
@@ -39,7 +40,7 @@ impl TaskRepository {
             Task,
             r#"
             SELECT event_id, payload, event_type, status, timestamp
-            FROM tasks
+            FROM events.tasks
             WHERE event_id = $1
             "#,
             event_id
@@ -55,24 +56,23 @@ impl TaskRepository {
         offset: i64,
     ) -> anyhow::Result<Vec<Task>> {
         let tasks = sqlx::query_as!(
-        Task,
-        r#"
-        SELECT event_id, payload, event_type, status, timestamp
-        FROM tasks
-        WHERE timestamp = $1
-        ORDER BY event_id
-        LIMIT $2 OFFSET $3
-        "#,
-        timestamp,
-        limit,
-        offset
-    )
+            Task,
+            r#"
+            SELECT event_id, payload, event_type, status, timestamp
+            FROM events.tasks
+            WHERE timestamp = $1
+            ORDER BY event_id
+            LIMIT $2 OFFSET $3
+            "#,
+            timestamp,
+            limit,
+            offset
+        )
             .fetch_all(&self.pool)
             .await?;
 
         Ok(tasks)
     }
-
 
     pub async fn get_by_timestamp_and_status(
         &self,
@@ -83,7 +83,7 @@ impl TaskRepository {
             Task,
             r#"
             SELECT event_id, payload, event_type, status, timestamp
-            FROM tasks
+            FROM events.tasks
             WHERE timestamp = $1 AND status = $2
             "#,
             timestamp,
@@ -100,7 +100,7 @@ impl TaskRepository {
     ) -> Result<(), sqlx::Error> {
         sqlx::query!(
             r#"
-            UPDATE tasks
+            UPDATE events.tasks
             SET status = $2
             WHERE event_id = $1
             "#,
@@ -108,6 +108,73 @@ impl TaskRepository {
             status
         )
             .execute(&self.pool)
+            .await?;
+
+        Ok(())
+    }
+
+    pub async fn fetch_batch_tx(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        timestamp: i64,
+        last_event_id: Option<Uuid>,
+        limit: i64,
+    ) -> Result<Vec<Task>, sqlx::Error> {
+        match last_event_id {
+            Some(id) => {
+                sqlx::query_as!(
+                    Task,
+                    r#"
+                    SELECT event_id, payload, event_type, status, timestamp
+                    FROM events.tasks
+                    WHERE timestamp = $1
+                      AND event_id > $2
+                    ORDER BY event_id
+                    LIMIT $3
+                    FOR UPDATE SKIP LOCKED
+                    "#,
+                    timestamp,
+                    id,
+                    limit
+                )
+                    .fetch_all(&mut **tx)
+                    .await
+            }
+            None => {
+                sqlx::query_as!(
+                    Task,
+                    r#"
+                    SELECT event_id, payload, event_type, status, timestamp
+                    FROM events.tasks
+                    WHERE timestamp = $1
+                    ORDER BY event_id
+                    LIMIT $2
+                    FOR UPDATE SKIP LOCKED
+                    "#,
+                    timestamp,
+                    limit
+                )
+                    .fetch_all(&mut **tx)
+                    .await
+            }
+        }
+    }
+
+    pub async fn mark_completed_batch(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        event_ids: &[Uuid],
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query!(
+            r#"
+            UPDATE events.tasks
+            SET status = $2
+            WHERE event_id = ANY($1)
+            "#,
+            event_ids,
+            COMPLETED_STATE
+        )
+            .execute(&mut **tx)
             .await?;
 
         Ok(())
